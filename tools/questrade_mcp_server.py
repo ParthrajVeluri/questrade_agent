@@ -23,6 +23,12 @@ from domain.orders import (
     calculate_order_preview,
 )
 from domain.portfolio import PositionInput, calculate_portfolio_metrics
+from domain.profit import (
+    ActivityInput,
+    CurrencyBalance,
+    calculate_lifetime_profit,
+    calculate_positions_profit,
+)
 from tools import questrade_api as api
 from tools.order_approvals import APPROVAL_TTL_SECONDS, OrderApprovals
 from tools.questrade_order import place_equity_order
@@ -99,7 +105,7 @@ lookup_tool = questrade_tool(readOnlyHint=True, lookup=True)
 # Account data
 
 
-@read_tool
+@lookup_tool
 def list_accounts() -> dict[str, object]:
     """List the user's Questrade accounts with their numbers, types, and status."""
     return {"accounts": api.get_accounts()}
@@ -113,7 +119,7 @@ def get_account_balances(account_number: str) -> dict[str, object]:
 
 @read_tool
 def get_account_positions(account_number: str) -> dict[str, object]:
-    """Retrieve the current holdings of an account."""
+    """Retrieve the holdings (positions) of an account: its stocks and funds."""
     return api.get_object(api.account_path(account_number, "positions"))
 
 
@@ -129,23 +135,8 @@ def get_portfolio(account_number: str) -> dict[str, object]:
         raise ValueError("Questrade omitted per-currency balances.")
 
     try:
-        # Questrade positions do not always state the currency they are held in.
-        currencies = api.get_symbol_currencies(
-            position["symbolId"]
-            for position in positions
-            if not position.get("currency")
-        )
         metrics = calculate_portfolio_metrics(
-            [
-                PositionInput(
-                    symbol=position["symbol"],
-                    currency=position.get("currency")
-                    or currencies[position["symbolId"]],
-                    market_value=position["currentMarketValue"],
-                    cost_basis=position["totalCost"],
-                )
-                for position in positions
-            ],
+            _position_inputs(positions),
             {
                 balance["currency"]: api.to_decimal(
                     balance["totalEquity"], "account equity"
@@ -162,6 +153,85 @@ def get_portfolio(account_number: str) -> dict[str, object]:
         "balances": balances,
         "metrics": metrics.model_dump(mode="json"),
     }
+
+
+def _position_inputs(positions: list[dict[str, object]]) -> list[PositionInput]:
+    # Questrade positions do not always state the currency they are held in.
+    currencies = api.get_symbol_currencies(
+        position["symbolId"] for position in positions if not position.get("currency")
+    )
+    return [
+        PositionInput(
+            symbol=position["symbol"],
+            currency=position.get("currency") or currencies[position["symbolId"]],
+            market_value=position["currentMarketValue"],
+            cost_basis=position["totalCost"],
+        )
+        for position in positions
+    ]
+
+
+@read_tool
+def get_open_positions_profit(account_number: str) -> dict[str, object]:
+    """Calculate the net profit or loss on the positions an account holds now.
+
+    Market value minus total cost, per position and in total for each currency.
+    Leaves out sold positions and dividends; get_lifetime_profit includes them.
+    """
+    positions = api.get_records(
+        api.account_path(account_number, "positions"), "positions"
+    )
+    try:
+        # Positions closed today are still listed, with a quantity of zero.
+        held = [position for position in positions if position["openQuantity"] != 0]
+        profit = calculate_positions_profit(_position_inputs(held))
+    except KeyError as error:
+        raise ValueError(
+            f"Cannot calculate profit: Questrade omitted {error}."
+        ) from error
+    return profit.model_dump(mode="json")
+
+
+@read_tool
+def get_lifetime_profit(account_number: str) -> dict[str, object]:
+    """Calculate an account's total net profit or loss since it was opened.
+
+    Current equity minus the money put in, so it covers open and sold positions,
+    dividends, interest, and fees. Currencies are separate. Always tell the user the
+    warnings. If net_profit is null it is unknown; never estimate it.
+    """
+    activities = api.get_all_activities(account_number)
+    balances = api.get_records(
+        api.account_path(account_number, "balances"), "perCurrencyBalances"
+    )
+    try:
+        profit = calculate_lifetime_profit(
+            [
+                ActivityInput(
+                    type=activity["type"],
+                    currency=activity["currency"],
+                    net_amount=api.to_decimal(activity["netAmount"], "net amount"),
+                    quantity=api.to_decimal(activity["quantity"], "quantity"),
+                    symbol=activity.get("symbol") or "",
+                )
+                for activity in activities
+            ],
+            [
+                CurrencyBalance(
+                    currency=balance["currency"],
+                    cash=api.to_decimal(balance["cash"], "cash"),
+                    total_equity=api.to_decimal(
+                        balance["totalEquity"], "account equity"
+                    ),
+                )
+                for balance in balances
+            ],
+        )
+    except KeyError as error:
+        raise ValueError(
+            f"Cannot calculate profit: Questrade omitted {error}."
+        ) from error
+    return profit.model_dump(mode="json")
 
 
 @read_tool

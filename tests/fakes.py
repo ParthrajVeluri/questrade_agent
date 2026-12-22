@@ -13,9 +13,10 @@ CLOSED_RRSP = {"number": "44444444", "type": "RRSP", "status": "Closed"}
 
 
 class FakeResponse:
-    def __init__(self, payload=None, status_code=200):
+    def __init__(self, payload=None, status_code=200, headers=None):
         self.payload = payload if payload is not None else {}
         self.status_code = status_code
+        self.headers = headers or {}
         self.text = json.dumps(self.payload)
 
     def json(self):

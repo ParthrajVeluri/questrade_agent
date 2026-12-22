@@ -28,7 +28,7 @@ custom Questrade MCP server.
 1. Reads a question or command from the keyboard (the default) or, optionally,
    the microphone.
 2. Resolves an account only when a Questrade account request needs one. It
-   selects a sole active account automatically, or shows a numbered list to
+   selects a sole active account automatically, or shows a numbered table to
    choose from when several match.
 3. Uses one conversational agent for ordinary chat and Questrade requests. It
    calls only the MCP tools needed for the user's request and analyzes
@@ -66,7 +66,7 @@ lookup, tool permissions, order limits, and order confirmation are ordinary code
   plus `preview_order`. `execute_order` is never available to it.
 - **Accounts:** name an account by its type ("my TFSA", "tax-free savings account")
   or number. This is matched against the accounts Questrade returns, so any account
-  type works. If several match, the assistant shows a numbered list and continues
+  type works. If several match, the assistant shows a numbered table and continues
   your request after you choose. The account you used last stays selected until you
   name another one or close the app.
 - **Dates:** the model is told today's date, so requests such as "the last 7 days"
@@ -74,24 +74,32 @@ lookup, tool permissions, order limits, and order confirmation are ordinary code
   whole day. Activities, executions, and candles need a date range, and candles also
   need an interval; the assistant asks when they are missing.
 - **Scope:** retrieving data does not trigger unsolicited analysis. P&L, allocation,
-  and concentration are calculated by the `get_portfolio` tool, not by the model.
+  concentration, and net profit are calculated by MCP tools, not by the model.
 - **Memory:** the assistant remembers recent questions and answers (six turns by
   default) until it is closed. It does not keep earlier Questrade results, so it
   fetches them again when needed.
 - **Tool-call limit:** at eight tool calls per request by default, the assistant
   answers with what it has found so far.
 
-### Long lists
+### Tables
 
 The model reads lists of records as compact tables, which use much less of its
-context window than the original JSON. Lists of more than 10 rows (by default) are
-printed by the application as a complete table below the answer. Values that are the
-same in every row are written once above the table, and a table wider than the
-terminal continues in further blocks of columns.
+context window than the original JSON. Lists of more than three rows (by default)
+are printed by the application as a complete table below the answer. For a specific
+question about such a list, the model adds a small table of the matching items. If
+the complete table is wider than the terminal, values that are the same in every row
+are written once above it, and the remaining columns continue in further blocks.
 
-If a table does not fit in the context window, the model sees only the first rows and
-is told so. The printed table is still complete, so rely on it rather than on the
-model's comments about the whole list.
+The model is instructed to write shorter lists, and several facts about one item, as
+tables too, with the columns that answer the question. The chat aligns these tables
+for the terminal and wraps long text inside its column. Order confirmations and the
+choice of accounts are tables built by the application. Questions, conversation, and
+some single facts stay as text. Voice output reads these short tables row by row,
+but not the complete tables of long lists.
+
+If a table does not fit in the context window, the model sees only the first rows
+and is told so. The printed table is still complete, so rely on it rather than on
+the model's comments about the whole list.
 
 ### Speed
 
@@ -113,6 +121,8 @@ represent Questrade concepts rather than arbitrary HTTP paths:
 | --- | --- |
 | `list_accounts` | Accounts authorized for the current credentials |
 | `get_portfolio` | Positions with unrealized P&L, allocation, and concentration |
+| `get_open_positions_profit` | Net profit on the positions held now, per position and currency |
+| `get_lifetime_profit` | Net profit since the account was opened, per currency |
 | `get_account_balances`, `get_account_positions` | Balances, buying power, and current holdings |
 | `get_account_orders`, `get_account_order`, `get_account_activities`, `get_account_executions` | Orders and account history; order filters accept `All`, `Open`, or `Closed` |
 | `search_symbols`, `get_symbol_details`, `get_symbol_options` | Ticker, symbol, and listed-option information |
@@ -124,6 +134,18 @@ exposure, and HHI concentration. It keeps currencies separate, looks up a positi
 currency from its symbol when Questrade omits it, and reports an error if other
 required values are missing. Concentration is not a volatility, drawdown, or complete
 investment-risk measure.
+
+`get_open_positions_profit` is market value minus Questrade's total cost. Commissions
+are not subtracted separately, and sold positions and dividends are left out.
+
+`get_lifetime_profit` is current equity minus net deposits, transfers, and currency
+conversions, so it includes sold positions, dividends, interest, and fees. Some limits:
+
+- It reads the whole activity history in 30-day steps, up to four at a time, and stops after about two years without any activity.
+- It gives no figure for a currency when shares were transferred in or out, or when an
+  activity type is unknown, because their value cannot be determined.
+- It warns when the history does not add up to the current cash.
+- Currencies are not combined, so gains from exchange rates are not shown.
 
 The assistant runs this server in its own process, so `python agent.py` needs nothing
 else. The same server can also be launched over stdio for another MCP-compatible host:
@@ -387,7 +409,7 @@ draft = process_command(
     "Buy 2 shares of AAPL at $190.50",
     config=config,
 )
-print(draft["response"])  # Review the proposed order.
+print(draft["response"])  # Review the proposed order. Other answers may use Markdown.
 print(*draft["tables"])  # Long lists in full; empty here.
 
 # Only after personally verifying and confirming the proposal:
@@ -395,7 +417,7 @@ print(*draft["tables"])  # Long lists in full; empty here.
 # print(result["response"])
 ```
 
-If several accounts match, the response is a numbered list. Reply in the same thread:
+If several accounts match, the response is a numbered table. Reply in the same thread:
 
 ```python
 result = process_command(graph, "Show my margin positions.", config=config)
@@ -422,6 +444,7 @@ simulation.
 | `agents/single_agent.py` | Conversational agent graph and order-confirmation gate |
 | `agents/toolset.py` | Tools offered to the model and presentation of their results |
 | `agents/record_table.py` | Compact tables for lists of records |
+| `agents/markdown_table.py` | Markdown tables in answers: writing, aligning, and reading aloud |
 | `agents/prompts.py` | Instructions given to the model |
 | `agents/schemas.py` | Typed conversation state |
 | `domain/` | Calculations and rules without I/O: accounts, order limits, portfolio metrics |
@@ -458,6 +481,8 @@ they never contact Questrade or submit orders.
 | Ollama connection or model error | Ensure Ollama is running, the model has been pulled, and `base_url` in `.config` points to the server |
 | The app stops with "Invalid settings" | Correct the setting it names in `.config` |
 | Slow responses | See [Speed](#speed) |
+| Questrade error HTTP 502, 503, or 504 | Questrade's servers are overloaded or unavailable. Lookups are already retried three times, so try again later. For an order, check Questrade first |
+| Questrade error HTTP 429 | The rate limit was reached. The app spaces out its requests and retries lookups, so this usually means another program uses the same credentials; wait and try again |
 | Questrade authentication failure | Check that the refresh token in `.env` is current; authorize again if it was revoked |
 | Questrade error `1016` / HTTP 403 | The current OAuth grant does not permit order placement. Questrade restricts API trading to partner developers; contact API support about partner access and the required authorization. Repeatedly refreshing the same grant will not add this permission. |
 | No active accounts are listed | Check that the OAuth authorization has access to the intended Questrade account and that its status is active |

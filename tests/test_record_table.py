@@ -22,13 +22,15 @@ class RecordTableTests(unittest.TestCase):
                 self.assertIn(f"{record['price']}", text)
                 self.assertIn(record["venue"]["code"], text)
                 self.assertIn(json.dumps(record["venue"]["fees"]), text)
-            for expected in (
-                "300 rows",
-                "side: Buy",
-                "Empty in every row: note",
-                "venue.code",
-            ):
+            for expected in ("300 rows", "Empty in every row: note", "venue.code"):
                 self.assertIn(expected, text)
+            self.assertIn("side: Buy" if width == 40 else "Buy", text)
+
+    def test_shared_values_stay_in_the_table_when_there_is_room(self):
+        records = [{"id": 1, "side": "Buy"}, {"id": 2, "side": "Buy"}]
+        text = RecordTable("orders", records).display(80)
+        self.assertNotIn("Same in every row", text)
+        self.assertEqual(text.count("Buy"), 2)
 
     def test_table_is_smaller_than_json(self):
         records = [

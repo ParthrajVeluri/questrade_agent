@@ -7,12 +7,12 @@ server's own metadata, so a new read-only tool works without changes here.
 from __future__ import annotations
 
 import json
-import shutil
 from dataclasses import dataclass, field
 from typing import Any
 
 from langchain_core.utils.function_calling import convert_to_openai_tool
 
+from agents.markdown_table import terminal_width
 from agents.record_table import extract_tables
 from config import settings
 from domain.accounts import Account
@@ -27,6 +27,21 @@ PREVIEW_TOOL = "preview_order"
 # Longer lists are printed by the application instead.
 MAX_ROWS_WRITTEN_BY_MODEL = settings.agent.max_rows_written_by_model
 MIN_TABLE_CHARACTERS = 300
+
+# Small models follow format rules best when these come right after the data.
+_WRITE_TABLE = (
+    "\n[If this does not answer the question yet, call the next tool now. If you give "
+    "more than one value from this result, write them only as a Markdown table. "
+    "Several items: one row per item, one column per field. A single item: columns "
+    "Field and Value.]"
+)
+# Picking items in a sentence made the model name wrong ones; a table did not.
+_TABLE_IS_SHOWN = (
+    "\n[The application already shows the user the complete table of {title}, so never "
+    "write it again. If the user asked to see the list, reply only: Here is the list. "
+    "If they asked a specific question, answer with a small Markdown table of only the "
+    "matching items and the values that prove it.]"
+)
 
 _ACCOUNT_NUMBER = "account_number"
 _ACCOUNT_PARAMETER = {
@@ -126,11 +141,7 @@ def present_result(
         budget = (max_characters - len(text)) // (len(tables) - position)
         text += f"\n\n{table.compact(max(budget, MIN_TABLE_CHARACTERS))}"
         if table.row_count > MAX_ROWS_WRITTEN_BY_MODEL:
-            text += (
-                "\n[The application shows the user this complete table below your "
-                "answer. Do not repeat its rows.]"
-            )
+            text += _TABLE_IS_SHOWN.format(title=table.title)
             heading = f"{account.label}\n" if account else ""
-            width = shutil.get_terminal_size(fallback=(120, 24)).columns
-            displayed.append(heading + table.display(width))
-    return text, displayed
+            displayed.append(heading + table.display(terminal_width()))
+    return text if displayed else text + _WRITE_TABLE, displayed

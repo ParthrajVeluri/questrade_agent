@@ -6,13 +6,26 @@ or `RuntimeError`; the MCP server turns them into tool errors.
 
 from __future__ import annotations
 
+import json
 import re
+from collections import Counter
 from collections.abc import Iterable
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal, DecimalException
 from urllib.parse import quote
 
 from tools.questrade_auth import questrade_api_request
+
+# Questrade limits how many days one activities request may cover.
+ACTIVITY_WINDOW_DAYS = 30
+# Questrade does not say when an account was opened, so its history is taken to
+# start where this many windows in a row (about two years) are empty.
+EMPTY_WINDOWS_BEFORE_HISTORY = 24
+MAX_ACTIVITY_WINDOWS = 400
+# Requests in progress at once; questrade_auth limits how many start per second.
+# With 8, Questrade's servers sometimes timed out.
+PARALLEL_ACTIVITY_REQUESTS = 4
 
 
 def get_object(path: str, params: dict[str, str] | None = None) -> dict[str, object]:
@@ -86,6 +99,38 @@ def get_buying_power(account_number: str, currency: str) -> Decimal:
         if str(balance.get("currency")).casefold() == currency.casefold():
             return to_decimal(balance.get("buyingPower"), f"{currency} buying power")
     raise LookupError(f"Questrade omitted {currency} buying power for this account.")
+
+
+def get_all_activities(account_number: str) -> list[dict[str, object]]:
+    """Return an account's whole activity history, one request per window."""
+    path = account_path(account_number, "activities")
+    today = date.today()
+
+    def fetch(window: int) -> list[dict[str, object]]:
+        end = today - timedelta(days=window * ACTIVITY_WINDOW_DAYS)
+        start = end - timedelta(days=ACTIVITY_WINDOW_DAYS - 1)
+        return get_records(
+            path, "activities", time_range_params(start.isoformat(), end.isoformat())
+        )
+
+    def newest_first() -> Iterable[list[dict[str, object]]]:
+        with ThreadPoolExecutor(PARALLEL_ACTIVITY_REQUESTS) as pool:
+            for first in range(0, MAX_ACTIVITY_WINDOWS, PARALLEL_ACTIVITY_REQUESTS):
+                yield from pool.map(
+                    fetch, range(first, first + PARALLEL_ACTIVITY_REQUESTS)
+                )
+
+    found: Counter[str] = Counter()
+    empty = 0
+    for records in newest_first():
+        # Windows may overlap by a day because of time zones. Identical records in one
+        # window are separate events; the same ones in two windows are not, and the
+        # union keeps the larger count.
+        found |= Counter(json.dumps(record, sort_keys=True) for record in records)
+        empty = 0 if records else empty + 1
+        if empty == EMPTY_WINDOWS_BEFORE_HISTORY:
+            return [json.loads(record) for record in found.elements()]
+    raise RuntimeError("The account's activity history is too long to retrieve.")
 
 
 # Symbols and prices
