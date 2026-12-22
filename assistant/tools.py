@@ -12,11 +12,11 @@ from typing import Any
 
 from langchain_core.utils.function_calling import convert_to_openai_tool
 
-from agents.markdown_table import terminal_width
-from agents.record_table import extract_tables
 from config import settings
+from display.markdown_table import terminal_width
+from display.record_table import extract_tables
 from domain.accounts import Account
-from tools.questrade_mcp_client import (
+from questrade.mcp_client import (
     call_questrade_mcp_tool,
     list_questrade_mcp_tools,
 )

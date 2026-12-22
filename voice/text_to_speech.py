@@ -10,7 +10,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from config import settings
-from console import debug
+from display.console import debug
 
 MODEL_DIR = Path(__file__).resolve().parent / "tts_soundpacks"
 

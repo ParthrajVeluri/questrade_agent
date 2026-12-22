@@ -15,8 +15,8 @@ python -m pip install -r requirements.txt
 python -m unittest discover -s tests -v          # all tests (unittest; pytest is not installed)
 python -m unittest tests.test_portfolio.PortfolioCalculationTests.test_keeps_currency_totals_separate   # single test
 python agent.py                                  # interactive CLI; needs Ollama running and .env credentials
-python -m tools.questrade_mcp_server             # standalone MCP server over stdio
-python draw_graph.py                             # after changing graph nodes or edges: redraws graph_layout.png (needs pygraphviz)
+python -m questrade.mcp_server             # standalone MCP server over stdio
+python -m docs.draw_graph                        # after changing graph nodes or edges: redraws docs/agent_graph.png (needs pygraphviz)
 ```
 
 There is no build step or lint configuration; the code is kept clean under `ruff check .` defaults (`ruff` is not in `requirements.txt`).
@@ -27,15 +27,19 @@ Tests fake Questrade and the model and use a temporary order database, so they a
 
 ```
 agent.py (chat loop, yes/no prompt, process_command for Python callers)
-  -> agents/single_agent.py (LangGraph graph, one Ollama model; prompts.py, schemas.py)
-       -> agents/toolset.py, record_table.py, markdown_table.py (which tools the model gets, how results are shown)
-            -> tools/questrade_mcp_client.py (sync adapter, in-process MCP client)
-                 -> tools/questrade_mcp_server.py (thin MCP tool definitions)
-                      -> tools/questrade_api.py (validated REST lookups) -> tools/questrade_auth.py (HTTP + OAuth)
-                      -> tools/order_approvals.py, tools/questrade_order.py
+  -> assistant/graph.py (LangGraph graph, one Ollama model; prompts.py, state.py)
+       -> assistant/tools.py (which tools the model gets, how results are shown)
+            -> questrade/mcp_client.py (sync adapter, in-process MCP client)
+                 -> questrade/mcp_server.py (thin MCP tool definitions)
+                      -> questrade/api.py (validated REST lookups) -> questrade/auth.py (HTTP + OAuth)
+                      -> questrade/order_approvals.py, place_order.py
+  or, with [mcp] server = "questrade":
+  -> opencode/launcher.py (settings, checks, sign-in, OpenCode's screen)
+  -> opencode/chat.py (chat with voice on OpenCode's HTTP server)
 domain/ (pure rules without I/O: accounts, order limits, portfolio metrics)
-config.py (settings from .config), console.py (terminal output and debug)
-tools/voice_to_text.py, text_to_speech.py (optional; audio packages are imported only when enabled)
+config.py (settings from .config)
+display/ (console.py: terminal output and debug; record_table.py, markdown_table.py)
+voice/ (speech_to_text.py, text_to_speech.py; optional, audio packages are imported only when enabled)
 ```
 
 The LLM (a small local model by default) only picks tools and words answers. Everything safety- or accuracy-critical is deterministic code. The agent layer reaches Questrade only through MCP.
@@ -46,10 +50,23 @@ Every setting is in `.config` (TOML) and validated by `config.py`; read it throu
 
 Report steps with `console.debug`, never `print`: the standalone MCP server uses stdout for its protocol. Never log tokens. `requests` exceptions from the token endpoint contain the refresh token in their URL.
 
+### Choice of MCP server
+
+`[mcp] server` selects this project's agent and server (`local`) or Questrade's hosted server through OpenCode (`questrade`). Questrade's login rejects this application but accepts OpenCode, so do not add an own sign-in again. Everything below applies to `local` only, and `build_graph()` and `process_command()` always use it. For `questrade`, `agent.py` runs `prepare()`, then either OpenCode's own screen or, if voice input or output is on, `opencode_chat.run_chat` over OpenCode's HTTP server.
+
+- `opencode.json` and the Ollama model `questrade-assistant` are generated from `.config` at every start. Change `opencode_config()`, not the file.
+- OpenCode silently ignores an invalid settings file, which drops every restriction. Keep the checks in `prepare()` that the settings are active and only `ollama/` models are offered.
+- Permissions deny by default, and the last matching rule wins. Never widen them to a tool that can change something, never request the `mcp:write` scope, and keep `ORDER_TOOL` on "ask". The policy `experimental.tool.auto` overrides an "allow": a tool that it denies always asks, so only `READ_TOOLS` are exempt from it. Its tool can also modify and cancel orders.
+- Keep `READ_TOOLS` short and without wildcards: every description is sent with each request. If they do not fit, Ollama silently cuts the prompt and OpenCode summarises the chat before every step. After adding one, check the size with `opencode api GET /api/experimental/session/<id>/context/usage` and look for "truncating input prompt" in Ollama's log.
+- The app's chat shows the real tool arguments for approval, never the model's wording. Only a clear yes sends "once". Never send a prompt or approval again after an error.
+- OpenCode runs outside this repository, or it would load `CLAUDE.md` into the small context window, and without the `QUESTRADE_*` variables.
+- The HTTP interface is experimental; `TESTED_VERSION` is what it was checked against.
+- It reaches the live account too: do not start it with Questrade's server to try out a change.
+
 ### Avoid hard-coding agent behaviour
 
-- The model gets every MCP tool annotated read-only, plus `preview_order`. To add a capability, add a `@read_tool` function to the server; nothing in `agents/` needs to change.
-- Tool signatures and docstrings are the model's documentation. Put tool-specific guidance there and keep `agents/prompts.py` general. Do not match phrases in user text.
+- The model gets every MCP tool annotated read-only, plus `preview_order`. To add a capability, add a `@read_tool` function to the server; nothing in `assistant/` needs to change.
+- Tool signatures and docstrings are the model's documentation. Put tool-specific guidance there and keep `assistant/prompts.py` general. Do not match phrases in user text.
 - Any tool with an `account_number` parameter is shown to the model with an optional free-text `account` instead. `domain/accounts.py` matches that against the live account list, or raises `AccountChoiceNeeded`, which ends the turn with a question and a numbered table.
 - The turn's final answer goes through `_reply`, which also resets per-turn state (`tables`, `accounts`).
 - Required arguments are checked before a call. Making dates and candle intervals required is what makes the agent ask instead of guess.
@@ -69,7 +86,7 @@ State lives in an `InMemorySaver` checkpoint, so follow-ups must reuse the same 
 - **More than `max_rows_written_by_model`:** the application prints the full table, and the model is told not to repeat it. Full tables travel in `ToolMessage.artifact`, which is never sent to the model, and end up in the `tables` field of the result. Results of `@lookup_tool` tools are shown only if no other kind of tool was called in the turn.
 - **That many or fewer:** the model writes a Markdown table. The rule is in `prompts.py`, and `present_result` repeats it after the result because the small model otherwise ignores it. Recheck with the real model after rewording either.
 
-`TableWriter` in `agents/markdown_table.py` aligns Markdown tables while the answer streams in `run_chat`; `response` and `on_text` keep the raw Markdown. Text the application writes itself (order confirmation, account choice) uses `markdown_table`. `spoken_text` must keep reading these tables, so voice users hear the order they confirm.
+`TableWriter` in `display/markdown_table.py` aligns Markdown tables while the answer streams in `run_chat`; `response` and `on_text` keep the raw Markdown. Text the application writes itself (order confirmation, account choice) uses `markdown_table`. `spoken_text` must keep reading these tables, so voice users hear the order they confirm.
 
 ### Order flow
 
@@ -92,6 +109,7 @@ HTTP 403 with error `1016` on an order means the grant lacks Questrade's partner
 ## Testing conventions
 
 - Use limits from `settings` or the module constants instead of fixed numbers, so editing `.config` does not break tests.
-- `tests/fakes.py` has a scripted chat model and `FakeQuestrade`, which answers REST paths from a dictionary; `install(test)` patches it into `tools.questrade_api` and `tools.questrade_order`.
-- Agent tests patch the MCP functions where they are imported: `agents.toolset`, `agents.single_agent`, and `agent`.
+- `tests/fakes.py` has a scripted chat model and `FakeQuestrade`, which answers REST paths from a dictionary; `install(test)` patches it into `questrade.api` and `questrade.place_order`.
+- OpenCode tests replace `subprocess`, the Ollama request, and the HTTP session; they never start OpenCode.
+- Agent tests patch the MCP functions where they are imported: `assistant.tools`, `assistant.graph`, and `agent`.
 - MCP tests must replace `server.approvals` with one on a temporary database, and auth tests must patch `_ENV_FILE`, so real order records and credentials are never touched.

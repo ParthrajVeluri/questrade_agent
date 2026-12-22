@@ -74,8 +74,8 @@ class FakeQuestrade:
 
     def install(self, test):
         """Replace the REST client for the rest of a test."""
-        for module in ("questrade_api", "questrade_order"):
-            patcher = patch(f"tools.{module}.questrade_api_request", self)
+        for module in ("api", "place_order"):
+            patcher = patch(f"questrade.{module}.questrade_api_request", self)
             patcher.start()
             test.addCleanup(patcher.stop)
         return self

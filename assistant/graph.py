@@ -25,10 +25,9 @@ from langchain_ollama import ChatOllama
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, StateGraph
 
-from agents.markdown_table import markdown_table
-from agents.prompts import system_prompt
-from agents.schemas import AgentState, PendingOrder
-from agents.toolset import (
+from assistant.prompts import system_prompt
+from assistant.state import AgentState, PendingOrder
+from assistant.tools import (
     PREVIEW_TOOL,
     AgentTool,
     call_tool,
@@ -37,9 +36,10 @@ from agents.toolset import (
     present_result,
 )
 from config import settings
-from console import debug
+from display.console import debug
+from display.markdown_table import markdown_table
 from domain.accounts import Account, AccountChoiceNeeded, resolve_account
-from tools.questrade_mcp_client import call_questrade_mcp_tool
+from questrade.mcp_client import call_questrade_mcp_tool
 
 MAX_TOOL_CALLS = settings.agent.max_tool_calls
 HISTORY_TURNS = settings.agent.history_turns

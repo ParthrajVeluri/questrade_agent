@@ -114,7 +114,7 @@ background as soon as the assistant starts. If responses are slow:
 
 ### MCP server
 
-`tools/questrade_mcp_server.py` is the custom Questrade MCP server. Its tools
+`questrade/mcp_server.py` is the custom Questrade MCP server. Its tools
 represent Questrade concepts rather than arbitrary HTTP paths:
 
 | MCP tools | Information or action |
@@ -151,7 +151,7 @@ The assistant runs this server in its own process, so `python agent.py` needs no
 else. The same server can also be launched over stdio for another MCP-compatible host:
 
 ```bash
-python -m tools.questrade_mcp_server
+python -m questrade.mcp_server
 ```
 
 For a compatible VS Code MCP configuration, use the Python executable from
@@ -163,7 +163,7 @@ this project's virtual environment:
     "questrade": {
       "type": "stdio",
       "command": "${workspaceFolder}/.venv/bin/python",
-      "args": ["-m", "tools.questrade_mcp_server"],
+      "args": ["-m", "questrade.mcp_server"],
       "cwd": "${workspaceFolder}"
     }
   }
@@ -178,6 +178,56 @@ same `.env` and `.config` as the assistant.
 > This server can place live trades, so only connect it to MCP clients and users you
 > trust. Another client could call `execute_order` itself; an approval token is not a
 > substitute for explicit user review.
+
+### Using Questrade's own MCP server
+
+Questrade also hosts an [MCP server](https://www.questrade.com/learning/using-questrade/connect-your-questrade-account-to-ai).
+It accepts sign-ins only from AI agents that Questrade supports. This application is not
+one of them, but [OpenCode](https://opencode.ai) is, and OpenCode can run your local
+Ollama model. With `server = "questrade"`, `agent.py` therefore starts OpenCode instead of
+this project's agent.
+
+1. Install OpenCode, which needs Node.js:
+
+   ```bash
+   npm install --prefix ~/questrade-opencode @opencode/cli@2.6.7
+   ```
+
+2. To place orders, turn on Push Approval in the Questrade app (version 2.0.0 or later).
+3. Set `server = "questrade"` in the `[mcp]` section of `.config`.
+4. Run `python agent.py`. The first time, it opens Questrade's login page in your browser.
+
+Set it back to `"local"` to return to this project's server.
+
+If voice input and spoken responses are both off, you get OpenCode's own screen. If either
+is on, you get this application's prompt with the same voice settings as in `local` mode,
+and OpenCode runs in the background.
+
+| | `local` | `questrade` |
+| --- | --- | --- |
+| Order confirmation | In the chat | In the chat, then in the Questrade app |
+| `[orders]` limits and duplicate blocking | Yes | No |
+| Profit and concentration calculations | Yes | Only what Questrade's tools return |
+| Order and activity history | As far back as the API returns | Orders: last 30 days; activity: as far as Questrade allows |
+| Choosing the account | Matched by code | Chosen by the model, so check the account it names |
+| Credentials | `.env` | Kept by OpenCode; `.env` is not used |
+| `process_command()` from Python | Yes | Always uses the `local` server |
+
+- Before you say yes to an order, check the details shown. They are the values sent to
+  Questrade, not the model's description of them.
+- `opencode.json` in the OpenCode folder is written from `.config` at every start, so
+  changes made there are lost. The app stops if OpenCode ignores these settings or offers
+  a model that is not local.
+- OpenCode calls the interface used for voice experimental, so an update may break it.
+  Version 2.6.7 is the tested one.
+- The model gets only the tools for accounts, positions, balances, orders from the last 30
+  days, account activity, quotes, symbol search, and placing an order. It cannot see
+  option chains, watchlists, price history, or Questrade's other tools: the descriptions
+  of all of them do not fit in the default context window. The list is `READ_TOOLS` in
+  `opencode/launcher.py`.
+- If OpenCode keeps showing "Compaction" summaries, the chat is too long for the context
+  window. Start a new chat, or raise `context_tokens`, which is slower on a small GPU.
+- You can revoke access on Questrade's website, under Settings > API Access > Permissions.
 
 ## Installation
 
@@ -318,6 +368,8 @@ the file and restart `agent.py`; no code changes are needed.
 | `[model]` | Ollama model, server URL, context size, output length, temperature |
 | `[agent]` | Tool calls per request, remembered turns, when lists become tables |
 | `[orders]` | Order quantity and value limits, approval time, preview rate, duplicate blocking |
+| `[mcp]` | Which MCP server to use |
+| `[opencode]` | Where OpenCode is installed |
 | `[questrade]` | Request timeout |
 | `[speech_to_text]` | Voice input |
 | `[text_to_speech]` | Spoken responses, with a section for each engine |
@@ -355,7 +407,7 @@ for potentially better transcription at the cost of more memory and processing.
 Set `enabled = true` in `[text_to_speech]`. The default engine is `pyttsx3`. The
 optional Kokoro engine needs model files downloaded from the
 [kokoro-onnx releases](https://github.com/thewh1teagle/kokoro-onnx/releases).
-Place `kokoro-v1.0.onnx` and `voices-v1.0.bin` in `tools/tts_soundpacks/` and set
+Place `kokoro-v1.0.onnx` and `voices-v1.0.bin` in `voice/tts_soundpacks/` and set
 `engine = "kokoro"`.
 
 ## Order behavior and limits
@@ -440,24 +492,27 @@ simulation.
 
 | Path | Role |
 | --- | --- |
-| `agent.py` | Command-line chat and Python entry points |
-| `agents/single_agent.py` | Conversational agent graph and order-confirmation gate |
-| `agents/toolset.py` | Tools offered to the model and presentation of their results |
-| `agents/record_table.py` | Compact tables for lists of records |
-| `agents/markdown_table.py` | Markdown tables in answers: writing, aligning, and reading aloud |
-| `agents/prompts.py` | Instructions given to the model |
-| `agents/schemas.py` | Typed conversation state |
-| `domain/` | Calculations and rules without I/O: accounts, order limits, portfolio metrics |
-| `tools/questrade_mcp_server.py` | Questrade MCP tools and stdio server |
-| `tools/questrade_mcp_client.py` | In-process MCP client used by the agent |
-| `tools/questrade_api.py` | Validated Questrade REST lookups |
-| `tools/questrade_auth.py` | OAuth refresh, `.env` updates, and authenticated HTTP requests |
-| `tools/order_approvals.py` | One-time order approvals and duplicate-submission protection |
-| `tools/questrade_order.py` | Live equity order submission |
-| `tools/voice_to_text.py`, `tools/text_to_speech.py` | Optional voice input and spoken responses |
+| `agent.py` | Start here: command-line chat and Python entry points |
 | `.config`, `config.py` | Settings, and the code that checks and loads them |
-| `console.py` | Terminal output and debug messages |
-| `tests/` | Automated tests and shared fakes |
+| **`assistant/`** | **The conversational agent (`local` mode)** |
+| `assistant/graph.py` | Agent graph and order-confirmation gate |
+| `assistant/state.py` | Typed conversation state |
+| `assistant/prompts.py` | Instructions given to the model |
+| `assistant/tools.py` | Tools offered to the model and presentation of their results |
+| **`questrade/`** | **Access to Questrade** |
+| `questrade/mcp_server.py`, `mcp_client.py` | MCP tools and stdio server, and the in-process client |
+| `questrade/api.py` | Validated REST lookups |
+| `questrade/auth.py` | OAuth refresh, `.env` updates, and authenticated HTTP requests |
+| `questrade/order_approvals.py` | One-time order approvals and duplicate-submission protection |
+| `questrade/place_order.py` | Live equity order submission |
+| **`opencode/`** | **OpenCode with Questrade's own MCP server (`questrade` mode)** |
+| `opencode/launcher.py` | Settings, checks, and sign-in for OpenCode |
+| `opencode/chat.py` | This application's chat, with voice, on top of OpenCode |
+| **`domain/`** | **Calculations and rules without I/O:** accounts, order limits, portfolio metrics, profit |
+| **`display/`** | **Terminal output:** messages, record tables, and Markdown tables |
+| **`voice/`** | **Optional voice input and spoken responses** |
+| **`docs/`** | **Diagram of the agent graph, and the script that draws it** |
+| **`tests/`** | **Automated tests and shared fakes** |
 
 ## Run the automated checks
 

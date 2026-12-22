@@ -1,16 +1,16 @@
-"""Regenerate graph_layout.png from the agent's current LangGraph workflow.
+"""Regenerate agent_graph.png from the agent's current LangGraph workflow.
 
     python -m pip install pygraphviz    # once
-    python draw_graph.py
+    python -m docs.draw_graph
 
 Draws locally; does not contact Ollama or Questrade.
 """
 
 from pathlib import Path
 
-from agents.single_agent import build_graph
+from assistant.graph import build_graph
 
-OUTPUT = Path(__file__).resolve().parent / "graph_layout.png"
+OUTPUT = Path(__file__).resolve().parent / "agent_graph.png"
 
 
 def main() -> None:

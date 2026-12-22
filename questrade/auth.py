@@ -11,7 +11,7 @@ import requests
 from dotenv import load_dotenv, set_key
 
 from config import settings
-from console import debug
+from display.console import debug
 
 
 _ENV_FILE = Path(__file__).resolve().parent.parent / ".env"

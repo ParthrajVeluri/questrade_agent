@@ -8,16 +8,16 @@ from unittest.mock import patch
 
 import requests
 
-import console
 from config import Settings
+from display import console
 from domain.orders import MAX_ORDER_QUANTITY, MAX_ORDER_VALUE, EquityOrderRequest
-from tests.fakes import FakeQuestrade
-from tools import questrade_mcp_server as server
-from tools.order_approvals import MAX_PREVIEWS_PER_WINDOW, OrderApprovals
-from tools.questrade_mcp_client import (
+from questrade import mcp_server as server
+from questrade.mcp_client import (
     call_questrade_mcp_tool,
     list_questrade_mcp_tools,
 )
+from questrade.order_approvals import MAX_PREVIEWS_PER_WINDOW, OrderApprovals
+from tests.fakes import FakeQuestrade
 
 ORDERS_PATH = "v1/accounts/11111111/orders"
 
@@ -292,7 +292,7 @@ class ExecuteTests(McpTestCase):
             )
 
     def test_expired_approval_is_rejected(self):
-        with patch("tools.order_approvals.APPROVAL_TTL_SECONDS", -1):
+        with patch("questrade.order_approvals.APPROVAL_TTL_SECONDS", -1):
             questrade, arguments = self.prepare({"orderId": 9001})
         with self.assertRaisesRegex(RuntimeError, "expired"):
             call_questrade_mcp_tool("execute_order", arguments)

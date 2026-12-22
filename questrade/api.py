@@ -15,7 +15,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal, DecimalException
 from urllib.parse import quote
 
-from tools.questrade_auth import questrade_api_request
+from questrade.auth import questrade_api_request
 
 # Questrade limits how many days one activities request may cover.
 ACTIVITY_WINDOW_DAYS = 30
@@ -23,7 +23,7 @@ ACTIVITY_WINDOW_DAYS = 30
 # start where this many windows in a row (about two years) are empty.
 EMPTY_WINDOWS_BEFORE_HISTORY = 24
 MAX_ACTIVITY_WINDOWS = 400
-# Requests in progress at once; questrade_auth limits how many start per second.
+# Requests in progress at once; auth.py limits how many start per second.
 # With 8, Questrade's servers sometimes timed out.
 PARALLEL_ACTIVITY_REQUESTS = 4
 

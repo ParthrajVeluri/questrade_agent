@@ -1,7 +1,7 @@
 import json
 import unittest
 
-from agents.record_table import RecordTable, extract_tables
+from display.record_table import RecordTable, extract_tables
 
 
 class RecordTableTests(unittest.TestCase):

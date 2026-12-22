@@ -60,6 +60,14 @@ class OrderSettings(_Section):
     duplicate_window_seconds: PositiveInt = 60
 
 
+class McpSettings(_Section):
+    server: Literal["local", "questrade"] = "local"
+
+
+class OpenCodeSettings(_Section):
+    directory: str = "~/questrade-opencode"
+
+
 class QuestradeSettings(_Section):
     request_timeout_seconds: PositiveFloat = 15
 
@@ -100,6 +108,8 @@ class Settings(_Section):
     model: ModelSettings = ModelSettings()
     agent: AgentSettings = AgentSettings()
     orders: OrderSettings = OrderSettings()
+    mcp: McpSettings = McpSettings()
+    opencode: OpenCodeSettings = OpenCodeSettings()
     questrade: QuestradeSettings = QuestradeSettings()
     speech_to_text: SpeechToTextSettings = SpeechToTextSettings()
     text_to_speech: TextToSpeechSettings = TextToSpeechSettings()
