@@ -90,5 +90,5 @@ class VoiceListener:
 if __name__ == "__main__":
     from pathlib import Path
 
-    sample = Path(__file__).with_name("test.wav")
+    sample = Path(__file__).with_name("sample.wav")
     print("Transcribed text:", VoiceListener().transcribe_file(str(sample)))

@@ -6,8 +6,8 @@ from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
-import console
 from config import ConfigError, Settings, load_settings
+from display import console
 
 
 class ConfigTests(unittest.TestCase):

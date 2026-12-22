@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import patch
 
-from agents.markdown_table import TableWriter, markdown_table, spoken_text
+from display.markdown_table import TableWriter, markdown_table, spoken_text
 
 ANSWER = """Your balances:
 
@@ -18,7 +18,7 @@ class MarkdownTableTests(unittest.TestCase):
         written = []
         writer = TableWriter(written.append)
         size = size or len(text)
-        with patch("agents.markdown_table.terminal_width", return_value=width):
+        with patch("display.markdown_table.terminal_width", return_value=width):
             for start in range(0, len(text), size):
                 writer.write(text[start : start + size])
             writer.finish()

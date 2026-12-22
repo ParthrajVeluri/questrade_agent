@@ -4,9 +4,9 @@ from decimal import Decimal
 from unittest.mock import patch
 
 from domain.profit import ActivityInput, CurrencyBalance, calculate_lifetime_profit
+from questrade import api
+from questrade.mcp_client import call_questrade_mcp_tool
 from tests.fakes import FakeQuestrade, FakeResponse
-from tools import questrade_api
-from tools.questrade_mcp_client import call_questrade_mcp_tool
 
 ACCOUNT = {"account_number": "11111111"}
 PATH = "v1/accounts/11111111"
@@ -98,7 +98,7 @@ def record(days_ago, amount, type="Deposits"):
 
 class ProfitToolTests(unittest.TestCase):
     def test_lifetime_profit_reads_the_whole_history_once(self):
-        window = questrade_api.ACTIVITY_WINDOW_DAYS
+        window = api.ACTIVITY_WINDOW_DAYS
         # Two equal deposits on one day are real, also at the edge of a window.
         history = [record(window, 100), record(window, 100), record(400, 50)]
         history += [record(window - 1, 10, "Dividends")]
@@ -127,15 +127,15 @@ class ProfitToolTests(unittest.TestCase):
                 "endTime": end,
             }
 
-        with patch.object(questrade_api, "time_range_params", overlapping):
-            self.assertEqual(len(questrade_api.get_all_activities("11111111")), 100)
+        with patch.object(api, "time_range_params", overlapping):
+            self.assertEqual(len(api.get_all_activities("11111111")), 100)
 
     def test_endless_history_is_an_error(self):
         FakeQuestrade(
             **{f"{PATH}/activities": {"activities": [record(0, 1)]}}
         ).install(self)
         with self.assertRaisesRegex(RuntimeError, "too long"):
-            questrade_api.get_all_activities("11111111")
+            api.get_all_activities("11111111")
 
     def test_open_positions_profit_ignores_closed_positions(self):
         def position(symbol, currency, quantity, value, cost):

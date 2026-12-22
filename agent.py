@@ -2,26 +2,22 @@
 
 from __future__ import annotations
 
-import string
 from collections.abc import Callable
 from threading import Thread
 from time import perf_counter
 
 from langchain_core.messages import AIMessage, HumanMessage
 
-from agents.markdown_table import TableWriter, spoken_text
-from agents.single_agent import build_graph, warm_up
+from assistant.graph import build_graph, warm_up
 from config import settings
-from console import ask, debug, write
-from tools.questrade_mcp_client import call_questrade_mcp_tool
-from tools.text_to_speech import TTS
+from display.console import EXIT_WORDS, NO_WORDS, YES_WORDS, ask, debug, keyword, write
+from display.markdown_table import TableWriter, spoken_text
+from questrade.mcp_client import call_questrade_mcp_tool
+from voice.text_to_speech import TTS
 
 __all__ = ["build_graph", "discard_pending_order", "process_command"]
 
 DEFAULT_CONFIG = {"configurable": {"thread_id": "stock-trading-session"}}
-EXIT_WORDS = {"quit", "exit"}
-YES_WORDS = {"yes", "y"}
-NO_WORDS = {"no", "n", ""}
 
 
 def process_command(
@@ -98,11 +94,6 @@ def discard_pending_order(
     return True
 
 
-def _keyword(text: str) -> str:
-    """Normalize a one-word answer; speech recognition adds punctuation."""
-    return text.strip().strip(string.punctuation).casefold()
-
-
 def run_chat(
     graph,
     read: Callable[[str], str],
@@ -132,7 +123,7 @@ def run_chat(
 
     while True:
         command = read("\nAsk a question or enter an order: ")
-        if _keyword(command) in EXIT_WORDS:
+        if keyword(command) in EXIT_WORDS:
             return
         if not command:
             continue
@@ -140,14 +131,14 @@ def run_chat(
             result = handle(command)
             while result.get("pending_confirmation"):
                 answer = read("\nConfirm order? (yes/no, or say what to change): ")
-                keyword = _keyword(answer)
-                if keyword in YES_WORDS:
+                word = keyword(answer)
+                if word in YES_WORDS:
                     result = handle(confirmed=True)
-                elif keyword in NO_WORDS | EXIT_WORDS:
+                elif word in NO_WORDS | EXIT_WORDS:
                     discard_pending_order(graph, reply=answer)
                     write("\nOrder cancelled.\n")
                     speak("Order cancelled.")
-                    if keyword in EXIT_WORDS:
+                    if word in EXIT_WORDS:
                         return
                     break
                 else:
@@ -162,7 +153,7 @@ def _create_listener():
     if not settings.speech_to_text.enabled:
         return None
     try:
-        from tools.voice_to_text import VoiceListener
+        from voice.speech_to_text import VoiceListener
 
         listener = VoiceListener()
     except Exception as error:
@@ -194,7 +185,47 @@ def _warm_up_quietly() -> None:
 
 
 def main() -> None:
-    """Run the interactive assistant."""
+    """Run the interactive assistant with the MCP server chosen in `.config`."""
+    debug(f"[config] MCP server={settings.mcp.server}")
+    if settings.mcp.server == "questrade":
+        _run_opencode()
+    else:
+        _run_local()
+
+
+def _run_opencode() -> None:
+    """Use Questrade's own MCP server through OpenCode.
+
+    OpenCode's screen has no voice, so voice needs this application's chat.
+    """
+    from opencode import chat, launcher
+
+    try:
+        print("Preparing OpenCode...")
+        launcher.prepare()
+        if not (settings.speech_to_text.enabled or settings.text_to_speech.enabled):
+            launcher.open_screen()
+            return
+        with chat.opencode_session() as session:
+            tts = TTS()
+            listener = _create_listener()
+            print("\nQuestrade Assistant (OpenCode)")
+            print("Enter 'quit' or 'exit' to close the assistant.")
+            chat.run_chat(
+                session,
+                lambda prompt: get_user_input(prompt, listener),
+                write,
+                tts.speak,
+            )
+    except RuntimeError as error:
+        raise SystemExit(f"Cannot use OpenCode: {error}") from None
+    except (EOFError, KeyboardInterrupt):
+        pass
+    print("\nClosing Questrade assistant.")
+
+
+def _run_local() -> None:
+    """Use this project's agent and MCP server."""
     model = settings.model
     debug(f"[config] model={model.name} context={model.context_tokens} tokens")
     graph = build_graph()

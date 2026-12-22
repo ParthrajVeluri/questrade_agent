@@ -8,8 +8,8 @@ from typing import Any
 import anyio
 from mcp import Client
 
-from console import debug
-from tools.questrade_mcp_server import mcp
+from display.console import debug
+from questrade.mcp_server import mcp
 
 _SECRET_ARGUMENTS = {"confirmation_token", "idempotency_key"}
 

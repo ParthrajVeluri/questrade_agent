@@ -29,9 +29,9 @@ from domain.profit import (
     calculate_lifetime_profit,
     calculate_positions_profit,
 )
-from tools import questrade_api as api
-from tools.order_approvals import APPROVAL_TTL_SECONDS, OrderApprovals
-from tools.questrade_order import place_equity_order
+from questrade import api
+from questrade.order_approvals import APPROVAL_TTL_SECONDS, OrderApprovals
+from questrade.place_order import place_equity_order
 
 CandleInterval = Literal[
     "OneMinute",

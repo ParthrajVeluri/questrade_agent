@@ -11,7 +11,7 @@ from agent import (
     process_command,
     run_chat,
 )
-from agents.single_agent import (
+from assistant.graph import (
     EXPIRED_RESULT,
     HISTORY_TURNS,
     MAX_TOOL_CALLS,
@@ -20,7 +20,7 @@ from agents.single_agent import (
     build_graph,
     model_context,
 )
-from agents.toolset import MAX_ROWS_WRITTEN_BY_MODEL, present_result
+from assistant.tools import MAX_ROWS_WRITTEN_BY_MODEL, present_result
 from config import settings
 from tests.fakes import (
     CLOSED_RRSP,
@@ -67,9 +67,9 @@ class AgentTestCase(unittest.TestCase):
         self.account_requests = 0
         self.results = {"execute_order": {"order": {"orderId": 8675309}}}
         for target, fake in (
-            ("agents.toolset.list_questrade_mcp_tools", lambda: CATALOG),
-            ("agents.toolset.call_questrade_mcp_tool", self.call_mcp),
-            ("agents.single_agent.call_questrade_mcp_tool", self.call_mcp),
+            ("assistant.tools.list_questrade_mcp_tools", lambda: CATALOG),
+            ("assistant.tools.call_questrade_mcp_tool", self.call_mcp),
+            ("assistant.graph.call_questrade_mcp_tool", self.call_mcp),
             ("agent.call_questrade_mcp_tool", self.call_mcp),
         ):
             patcher = patch(target, fake)

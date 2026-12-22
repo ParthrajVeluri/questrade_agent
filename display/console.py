@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import string
 import sys
 import threading
 
 from config import settings
+
+EXIT_WORDS = {"quit", "exit"}
+YES_WORDS = {"yes", "y"}
+NO_WORDS = {"no", "n", ""}
 
 _lock = threading.Lock()
 _line_is_open = False
@@ -29,6 +34,11 @@ def ask(prompt: str) -> str:
         return input(prompt).strip()
     finally:
         _line_is_open = False
+
+
+def keyword(text: str) -> str:
+    """Normalize a one-word answer; speech recognition adds punctuation."""
+    return text.strip().strip(string.punctuation).casefold()
 
 
 def debug(message: str) -> None:

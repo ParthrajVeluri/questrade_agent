@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 from domain.orders import EquityOrderRequest
-from tools.questrade_api import account_path, get_symbol_id
-from tools.questrade_auth import questrade_api_request
+from questrade.api import account_path, get_symbol_id
+from questrade.auth import questrade_api_request
 
 
 def place_equity_order(order: EquityOrderRequest) -> dict[str, object]:
