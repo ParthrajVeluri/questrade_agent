@@ -2,8 +2,10 @@ langchain-core
 langchain-ollama
 langgraph
 pydantic
-yfinance
 python-dotenv
+requests
+mcp>=2.4,<3
+anyio
 pyttsx3
 kokoro-onnx
 sounddevice
