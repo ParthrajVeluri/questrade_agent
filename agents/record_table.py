@@ -6,14 +6,20 @@ A table names each field once, where JSON repeats every name in every record.
 from __future__ import annotations
 
 import json
+import textwrap
+from itertools import zip_longest
 from typing import Any
+
+# Narrower columns break words and numbers apart.
+MIN_WRAPPED_WIDTH = 12
 
 
 class RecordTable:
     """A list of similar records laid out as columns and rows of text.
 
-    Fields that are the same in every row, or always empty, are listed once
-    instead of taking up a column. Nested fields become columns named `outer.inner`.
+    Fields that are always empty are listed once instead of taking up a column, and
+    so are fields that are the same in every row unless the user's screen has room
+    for them. Nested fields become columns named `outer.inner`.
     """
 
     def __init__(self, title: str, records: list[dict[str, Any]]) -> None:
@@ -33,10 +39,11 @@ class RecordTable:
             name for name in names if name not in self.empty and name not in self.shared
         ]
         self.rows = list(zip(*(cells[name] for name in self.columns), strict=True))
+        self._filled = {name: cells[name] for name in names if name not in self.empty}
 
-    def _notes(self) -> list[str]:
+    def _notes(self, *, with_shared: bool = True) -> list[str]:
         notes = [f"{self.title}: {self.row_count} rows"]
-        if self.shared:
+        if self.shared and with_shared:
             shared = "; ".join(f"{name}: {text}" for name, text in self.shared.items())
             notes.append(f"Same in every row: {shared}")
         if self.empty:
@@ -64,16 +71,51 @@ class RecordTable:
         A table wider than `width` continues in further blocks of columns, and
         every block starts with the row number.
         """
-        lines = self._notes()
-        numbers = ["#", *(str(number) for number in range(1, self.row_count + 1))]
-        columns = [
-            [name, *(row[index] for row in self.rows)]
-            for index, name in enumerate(self.columns)
+        everything = [[name, *values] for name, values in self._filled.items()]
+        blocks = _numbered_blocks(everything, width)
+        fits = len(blocks) == 1
+        if not fits:
+            varying = [[name, *self._filled[name]] for name in self.columns]
+            blocks = _numbered_blocks(varying, width)
+        return "\n".join([*self._notes(with_shared=not fits), "", _draw(blocks)])
+
+
+def format_table(rows: list[list[str]], width: int) -> str:
+    """Align rows of text, the first being the header, in the same style.
+
+    Long text is wrapped inside its column. Only a table with too many columns for
+    that continues in further blocks, with numbered rows.
+    """
+    columns = [list(column) for column in zip(*rows, strict=True)]
+    widths = [max(map(len, column)) for column in columns]
+    available = width - 2 * (len(columns) - 1)
+    if sum(widths) <= available:
+        return _draw([[_align(column) for column in columns]])
+    if available < MIN_WRAPPED_WIDTH * len(columns):
+        return _draw(_numbered_blocks(columns, width))
+    while sum(widths) > available:
+        widths[widths.index(max(widths))] -= 1
+    return _draw_wrapped(rows, widths)
+
+
+def _draw_wrapped(rows: list[list[str]], widths: list[int]) -> str:
+    """Draw a table whose cells may take several lines."""
+    drawn = []
+    for row in rows:
+        cells = [
+            textwrap.wrap(text, width) or [""]
+            for text, width in zip(row, widths, strict=True)
         ]
-        for block in _fit_blocks(_align(numbers), [_align(c) for c in columns], width):
-            header, *body = ("  ".join(line).rstrip() for line in zip(*block))
-            lines += ["", header, "-" * len(header), *body]
-        return "\n".join(lines)
+        lines = [
+            "  ".join(
+                part.ljust(width) for part, width in zip(parts, widths, strict=True)
+            ).rstrip()
+            for parts in zip_longest(*cells, fillvalue="")
+        ]
+        drawn.append("\n".join(lines))
+    header, *body = drawn
+    line = "-" * (sum(widths) + 2 * (len(widths) - 1))
+    return "\n".join([header, line, "\n\n".join(body)])
 
 
 def extract_tables(value: Any, name: str = "result") -> tuple[Any, list[RecordTable]]:
@@ -138,6 +180,22 @@ def _cell(value: Any) -> str:
 def _align(column: list[str]) -> list[str]:
     width = max(map(len, column))
     return [text.ljust(width) for text in column]
+
+
+def _draw(blocks: list[list[list[str]]]) -> str:
+    """Draw blocks of aligned columns below each other."""
+    drawn = []
+    for block in blocks:
+        header, *body = ("  ".join(line).rstrip() for line in zip(*block, strict=True))
+        drawn.append("\n".join([header, "-" * len(header), *body]))
+    return "\n\n".join(drawn)
+
+
+def _numbered_blocks(columns: list[list[str]], width: int) -> list[list[list[str]]]:
+    """Align columns, which start with their names, in blocks with row numbers."""
+    row_count = len(columns[0]) if columns else 1
+    numbers = ["#", *(str(number) for number in range(1, row_count))]
+    return _fit_blocks(_align(numbers), [_align(column) for column in columns], width)
 
 
 def _fit_blocks(

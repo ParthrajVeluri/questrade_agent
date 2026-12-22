@@ -33,11 +33,7 @@ class AccountChoiceNeeded(Exception):
 
     def __init__(self, reason: str, choices: Sequence[Account]) -> None:
         self.choices = list(choices)
-        options = "\n".join(
-            f"{position}. {account.label}"
-            for position, account in enumerate(self.choices, start=1)
-        )
-        super().__init__(f"{reason} Which account should I use?\n{options}")
+        super().__init__(f"{reason} Which account should I use?")
 
 
 def _words(text: str) -> list[str]:

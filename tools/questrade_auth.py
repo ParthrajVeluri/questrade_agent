@@ -18,6 +18,15 @@ _ENV_FILE = Path(__file__).resolve().parent.parent / ".env"
 _TOKEN_URL = "https://login.questrade.com/oauth2/token"
 _TOKEN_REFRESH_BUFFER_SECONDS = 60
 _REQUEST_TIMEOUT_SECONDS = settings.questrade.request_timeout_seconds
+# Well below Questrade's limits, which are about 20 to 30 requests per second.
+_MAX_REQUESTS_PER_SECOND = 10
+_MAX_RETRIES = 3
+# Questrade's servers were busy or too slow; a lookup may work a moment later.
+_TEMPORARY_ERRORS = {502, 503, 504}
+_FIRST_RETRY_DELAY_SECONDS = 2
+_MAX_RATE_LIMIT_WAIT_SECONDS = 60
+_rate_lock = threading.Lock()
+_next_request_at = 0.0
 _token_lock = threading.RLock()
 _token_expires_at = 0.0
 
@@ -94,6 +103,42 @@ def _ensure_fresh_token() -> None:
             refresh_questrade_tokens()
 
 
+def _wait_for_turn() -> None:
+    """Space out requests from all threads to stay below the rate limit."""
+    global _next_request_at
+    while True:
+        with _rate_lock:
+            now = time.monotonic()
+            if now >= _next_request_at:
+                _next_request_at = now + 1 / _MAX_REQUESTS_PER_SECOND
+                return
+            delay = _next_request_at - now
+        time.sleep(delay)
+
+
+def _pause_requests(response: requests.Response) -> bool:
+    """Hold back all requests until the limit resets, unless that takes too long."""
+    global _next_request_at
+    try:
+        delay = float(response.headers["X-RateLimit-Reset"]) - time.time()
+    except (KeyError, ValueError):
+        delay = 1.0
+    if not delay <= _MAX_RATE_LIMIT_WAIT_SECONDS:
+        return False
+    delay = max(delay, 1.0)
+    debug(f"[http] rate limit reached; pausing for {delay:.0f}s")
+    with _rate_lock:
+        _next_request_at = max(_next_request_at, time.monotonic() + delay)
+    return True
+
+
+def _back_off(path: str, reason: str, retries: int) -> None:
+    """Wait before repeating a lookup, longer each time."""
+    delay = _FIRST_RETRY_DELAY_SECONDS * 2**retries
+    debug(f"[http] {path} failed ({reason}); trying again in {delay}s")
+    time.sleep(delay)
+
+
 def _raise_for_status(response: requests.Response) -> None:
     try:
         response.raise_for_status()
@@ -114,10 +159,18 @@ def questrade_api_request(
     params: dict[str, str] | None = None,
     json: dict[str, object] | None = None,
 ) -> requests.Response:
-    """Make an authenticated API request, refreshing and retrying once on 401."""
+    """Make an authenticated API request within Questrade's rate limit.
+
+    Refreshes the token and retries once on 401. Waits and retries when rate limited
+    or when Questrade is temporarily unavailable, but only for GET: an order is never
+    sent again automatically.
+    """
     _ensure_fresh_token()
 
-    for attempt in range(2):
+    refreshed = False
+    retries = 0
+    while True:
+        _wait_for_turn()
         access_token = os.getenv("QUESTRADE_ACCESS_TOKEN")
         api_server = os.getenv("QUESTRADE_API_SERVER")
         if not access_token or not api_server:
@@ -127,25 +180,38 @@ def questrade_api_request(
 
         url = urljoin(f"{api_server.rstrip('/')}/", path.lstrip("/"))
         started = time.monotonic()
-        response = requests.request(
-            method,
-            url,
-            params=params,
-            json=json,
-            headers={"Authorization": f"Bearer {access_token}"},
-            timeout=_REQUEST_TIMEOUT_SECONDS,
-        )
+        can_retry = method == "GET" and retries < _MAX_RETRIES
+        try:
+            response = requests.request(
+                method,
+                url,
+                params=params,
+                json=json,
+                headers={"Authorization": f"Bearer {access_token}"},
+                timeout=_REQUEST_TIMEOUT_SECONDS,
+            )
+        except (requests.Timeout, requests.ConnectionError) as error:
+            if not can_retry:
+                raise
+            _back_off(path, type(error).__name__, retries)
+            retries += 1
+            continue
         debug(
             f"[http] {method} {path}{f' {params}' if params else ''} -> "
             f"{response.status_code} in {time.monotonic() - started:.2f}s"
         )
-        if response.status_code != 401:
-            _raise_for_status(response)
-            return response
-        if attempt == 0:
+        if response.status_code == 401 and not refreshed:
+            refreshed = True
             with _token_lock:
                 if os.getenv("QUESTRADE_ACCESS_TOKEN") == access_token:
                     refresh_questrade_tokens()
-
-    _raise_for_status(response)
-    return response
+            continue
+        if can_retry and response.status_code in _TEMPORARY_ERRORS:
+            _back_off(path, f"HTTP {response.status_code}", retries)
+            retries += 1
+            continue
+        if can_retry and response.status_code == 429 and _pause_requests(response):
+            retries += 1
+            continue
+        _raise_for_status(response)
+        return response

@@ -49,7 +49,7 @@ class ModelSettings(_Section):
 class AgentSettings(_Section):
     max_tool_calls: PositiveInt = 8
     history_turns: PositiveInt = 6
-    max_rows_written_by_model: PositiveInt = 10
+    max_rows_written_by_model: PositiveInt = 3
 
 
 class OrderSettings(_Section):

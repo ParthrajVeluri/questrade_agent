@@ -25,6 +25,7 @@ from langchain_ollama import ChatOllama
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, StateGraph
 
+from agents.markdown_table import markdown_table
 from agents.prompts import system_prompt
 from agents.schemas import AgentState, PendingOrder
 from agents.toolset import (
@@ -161,25 +162,42 @@ def _reply(message: str | AIMessage, **updates: object) -> AgentState:
     }
 
 
+def _ask_which_account(question: AccountChoiceNeeded) -> str:
+    """Write the question with the choices numbered, so a number can answer it."""
+    choices = [
+        (position, account.number, account.type)
+        for position, account in enumerate(question.choices, start=1)
+    ]
+    return f"{question}\n\n{markdown_table(('#', 'Account', 'Type'), choices)}"
+
+
 def _describe_order(order: dict[str, object]) -> str:
     """Write the confirmation prompt from the server's validated preview."""
     is_market = order["order_type"] == "market"
-    price = "" if is_market else f" at {order['currency']} {order['limit_price']}"
-    parts = [
-        f"Please confirm: {order['side']} {order['quantity']} shares of "
-        f"{order['symbol']} as a {order['order_type']} order{price} in account "
-        f"{order['account_label']}.",
-        f"Estimated notional: {order['currency']} {order['estimated_notional']}.",
+    currency = order["currency"]
+    details = [
+        ("Side", order["side"]),
+        ("Symbol", order["symbol"]),
+        ("Quantity", order["quantity"]),
+        ("Order type", order["order_type"]),
+        ("Estimated notional", f"{currency} {order['estimated_notional']}"),
+        ("Account", order["account_label"]),
     ]
+    if not is_market:
+        details.insert(4, ("Limit price", f"{currency} {order['limit_price']}"))
+    warnings = []
     if order["market_session"] == "closed":
-        parts.append("The market is closed; this order may wait until it opens.")
+        warnings.append("The market is closed; this order may wait until it opens.")
     if is_market:
-        parts.append("The fill can exceed this estimate if the price moves.")
-    parts.append(
+        warnings.append("The fill can exceed this estimate if the price moves.")
+    warnings.append(
         "Fees and market impact are not included. This approval expires in "
         f"{settings.orders.approval_seconds} seconds."
     )
-    return " ".join(parts)
+    return (
+        "Please confirm this order:\n\n"
+        f"{markdown_table(('Field', 'Value'), details)}\n\n{' '.join(warnings)}"
+    )
 
 
 def build_graph(account_id: str | None = None, *, chat_model=None):
@@ -274,7 +292,7 @@ def build_graph(account_id: str | None = None, *, chat_model=None):
                 try:
                     output, tables = run(call["name"], call["args"])
                 except AccountChoiceNeeded as question:
-                    updates["clarification"] = str(question)
+                    updates["clarification"] = _ask_which_account(question)
                     updates["offered_accounts"] = [
                         account.number for account in question.choices
                     ]

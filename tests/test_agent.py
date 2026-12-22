@@ -16,10 +16,12 @@ from agents.single_agent import (
     HISTORY_TURNS,
     MAX_TOOL_CALLS,
     RESULT_CHARACTERS_PER_TURN,
+    _describe_order,
     build_graph,
     model_context,
 )
 from agents.toolset import MAX_ROWS_WRITTEN_BY_MODEL, present_result
+from config import settings
 from tests.fakes import (
     CLOSED_RRSP,
     MARGIN,
@@ -234,12 +236,12 @@ class ConversationTests(AgentTestCase):
         seen_by_model = self.model.calls[-1][-1].content
         self.assertLess(len(seen_by_model), RESULT_CHARACTERS_PER_TURN + 500)
         self.assertIn("of 2000 rows", seen_by_model)
-        self.assertIn("Do not repeat", seen_by_model)
+        self.assertIn("never write it again", seen_by_model)
         self.assertEqual(self.say("Thanks")["tables"], [])
 
     def test_short_lists_are_left_to_the_model(self):
         self.assertEqual(self.list_quotes(MAX_ROWS_WRITTEN_BY_MODEL)["tables"], [])
-        self.assertNotIn("Do not repeat", self.model.calls[-1][-1].content)
+        self.assertNotIn("never write it again", self.model.calls[-1][-1].content)
 
     def test_lookup_tables_are_shown_only_when_nothing_followed_them(self):
         matches = {"symbols": [{"symbol": f"A{index}"} for index in range(20)]}
@@ -251,7 +253,7 @@ class ConversationTests(AgentTestCase):
 
     def test_oversized_text_is_cut_off_visibly(self):
         text, tables = present_result({"text": "x" * 5000}, None, 1000)
-        self.assertLess(len(text), 1100)
+        self.assertLessEqual(text.count("x"), 1000)
         self.assertIn("cut off", text)
         self.assertEqual(tables, [])
 
@@ -268,7 +270,7 @@ class AccountTests(AgentTestCase):
             self.mcp_calls, [("get_account_balances", {"account_number": "11111111"})]
         )
         self.assertEqual(
-            json.loads(self.model.calls[-1][-1].content),
+            json.loads(self.model.calls[-1][-1].content.splitlines()[0]),
             {"account": "11111111 (TFSA)", "cash": 5},
         )
 
@@ -310,7 +312,7 @@ class AccountTests(AgentTestCase):
             AIMessage(content="You have $5."),
         )
         question = self.say("Cash in my margin account?")["response"]
-        self.assertIn("1. 22222222 (Margin)\n2. 33333333 (Margin)", question)
+        self.assertIn("| 1 | 22222222 | Margin |\n| 2 | 33333333 | Margin |", question)
         self.assertEqual(self.mcp_calls, [])
 
         self.assertEqual(self.say("2")["response"], "You have $5.")
@@ -341,12 +343,52 @@ class OrderTests(AgentTestCase):
         self.start(self.preview())
         result = self.say("Buy 2 AAPL at $200 in my TFSA")
         self.assertTrue(result["pending_confirmation"])
-        self.assertIn("Please confirm: buy 2 shares of AAPL", result["response"])
+        self.assertIn("| Quantity | 2 |", result["response"])
         self.assertIn("USD 200", result["response"])
         self.assertIn("11111111 (TFSA)", result["response"])
         self.assertEqual(self.called(), ["preview_order"])
         for message in result["messages"]:
             self.assertNotIn("secret", str(message.content))
+
+    def test_confirmation_shows_every_detail_and_warning(self):
+        order = {
+            "side": "sell",
+            "symbol": "AAPL",
+            "quantity": 7,
+            "order_type": "limit",
+            "limit_price": "200.5",
+            "currency": "USD",
+            "estimated_notional": "1403.5",
+            "market_session": "closed",
+            "account_label": "11111111 (TFSA)",
+        }
+        limit = _describe_order(order)
+        for row in (
+            "| Side | sell |",
+            "| Symbol | AAPL |",
+            "| Quantity | 7 |",
+            "| Order type | limit |",
+            "| Limit price | USD 200.5 |",
+            "| Estimated notional | USD 1403.5 |",
+            "| Account | 11111111 (TFSA) |",
+        ):
+            self.assertIn(row, limit)
+        self.assertIn("market is closed", limit)
+        self.assertIn("Fees", limit)
+        self.assertIn(f"{settings.orders.approval_seconds} seconds", limit)
+
+        market = _describe_order(
+            {
+                **order,
+                "order_type": "market",
+                "limit_price": None,
+                "market_session": "open",
+            }
+        )
+        self.assertIn("| Order type | market |", market)
+        self.assertIn("can exceed this estimate", market)
+        self.assertNotIn("Limit price", market)
+        self.assertNotIn("market is closed", market)
 
     def test_only_boolean_confirmation_executes_the_order(self):
         self.start(self.preview())
@@ -389,14 +431,14 @@ class OrderTests(AgentTestCase):
             self.called(),
             ["preview_order", "cancel_prepared_equity_order", "preview_order"],
         )
-        self.assertIn("buy 3 shares", result["response"])
+        self.assertIn("| Quantity | 3 |", result["response"])
 
     def test_only_one_order_is_prepared_at_a_time(self):
         first, second = self.preview().tool_calls + self.preview(3).tool_calls
         self.start(AIMessage(content="", tool_calls=[first, {**second, "id": "b"}]))
         result = self.say("Buy 2 AAPL and then 3 more")
         self.assertEqual(self.called(), ["preview_order"])
-        self.assertIn("buy 2 shares", result["response"])
+        self.assertIn("| Quantity | 2 |", result["response"])
 
     def test_command_and_confirmation_cannot_be_combined(self):
         self.start()
@@ -434,7 +476,12 @@ class ChatLoopTests(AgentTestCase):
         self.assertEqual(self.chat("List quotes", "quit"), ["Here they are."])
         written = "".join(self.written)
         self.assertEqual(written.count("Here they are."), 1)
-        self.assertIn("quotes: 11 rows", written)
+        self.assertIn(f"quotes: {len(records)} rows", written)
+
+    def test_tables_from_the_model_are_aligned_and_read_by_row(self):
+        self.start(AIMessage(content="Rates:\n\n| A | B |\n|---|---|\n| long | 1 |"))
+        self.assertEqual(self.chat("Show rates", "quit"), ["Rates:\n\nlong: 1."])
+        self.assertIn("A     B\n-------\nlong  1\n", "".join(self.written))
 
     def test_failed_warm_up_does_not_stop_the_assistant(self):
         with (
@@ -451,6 +498,8 @@ class ChatLoopTests(AgentTestCase):
         self.start(self.order())
         spoken = self.chat("Buy 2 AAPL", "Yes.", "Quit.")
         self.assertIn("Questrade order placed", spoken[-1])
+        for detail in ("Side: buy.", "Symbol: AAPL.", "Quantity: 2.", "USD 200."):
+            self.assertIn(detail, spoken[0])
 
     def test_no_blank_and_quit_cancel(self):
         for answers in (("no", "quit"), ("", "quit"), ("quit",)):
@@ -463,7 +512,7 @@ class ChatLoopTests(AgentTestCase):
     def test_any_other_answer_is_a_new_request_and_never_confirms(self):
         self.start(self.order(), self.order(3))
         spoken = self.chat("Buy 2 AAPL", "yes but make it 3", "no", "quit")
-        self.assertIn("buy 3 shares", spoken[1])
+        self.assertIn("Quantity: 3.", spoken[1])
         self.assertNotIn("execute_order", self.called())
 
 

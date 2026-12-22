@@ -9,6 +9,7 @@ from time import perf_counter
 
 from langchain_core.messages import AIMessage, HumanMessage
 
+from agents.markdown_table import TableWriter, spoken_text
 from agents.single_agent import build_graph, warm_up
 from config import settings
 from console import ask, debug, write
@@ -114,7 +115,11 @@ def run_chat(
         debug(f"[agent] {'order confirmation' if confirmed else f'command={command!r}'}")
         started = perf_counter()
         write("\n")
-        result = process_command(graph, command, confirmed, on_text=write)
+        answer = TableWriter(write)
+        try:
+            result = process_command(graph, command, confirmed, on_text=answer.write)
+        finally:
+            answer.finish()
         write("\n")
         for table in result.get("tables") or []:
             write(f"\n{table}\n")
@@ -122,7 +127,7 @@ def run_chat(
             f"[agent] finished in {perf_counter() - started:.1f}s; "
             f"{len(result.get('tables') or [])} table(s) printed"
         )
-        speak(result["response"])
+        speak(spoken_text(result["response"]))
         return result
 
     while True:

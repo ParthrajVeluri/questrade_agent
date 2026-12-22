@@ -33,7 +33,7 @@ class ResolveAccountTests(unittest.TestCase):
         with self.assertRaises(AccountChoiceNeeded) as caught:
             self.resolve(None)
         self.assertEqual(len(caught.exception.choices), 3)
-        self.assertIn("1. 11111111 (TFSA)", str(caught.exception))
+        self.assertIn("Which account", str(caught.exception))
 
     def test_ambiguous_type_offers_only_the_matches(self):
         with self.assertRaises(AccountChoiceNeeded) as caught:
